@@ -1,45 +1,81 @@
-name: iOS Build (macOS)
+
+name: SwiftIDE Builds
 
 on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
   workflow_dispatch:
-    inputs:
-      scheme:
-        description: Xcode scheme
-        required: true
-        default: SwiftIDEApp
+
+permissions:
+  contents: read
 
 jobs:
-  archive:
-    runs-on: macos-15
+  android:
+    name: Build Android APK
+    runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - name: Show Xcode version
-        run: xcodebuild -version
-      - name: Find Xcode project
-        id: project
-        shell: bash
-        run: |
-          WORKSPACE=$(find . -maxdepth 5 -name '*.xcworkspace' -print -quit)
-          PROJECT=$(find . -maxdepth 5 -name '*.xcodeproj' -print -quit)
-          if [ -z "$WORKSPACE" ] && [ -z "$PROJECT" ]; then
-            echo "::error::Add an .xcworkspace or .xcodeproj before running this workflow."
-            exit 1
-          fi
-          echo "workspace=$WORKSPACE" >> "$GITHUB_OUTPUT"
-          echo "project=$PROJECT" >> "$GITHUB_OUTPUT"
-      - name: Archive for generic iOS device (unsigned)
-        shell: bash
-        env:
-          SCHEME: ${{ inputs.scheme }}
-          WORKSPACE: ${{ steps.project.outputs.workspace }}
-          PROJECT: ${{ steps.project.outputs.project }}
-        run: |
-          if [ -n "$WORKSPACE" ]; then
-            xcodebuild -workspace "$WORKSPACE" -scheme "$SCHEME" -sdk iphoneos -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO archive -archivePath "$RUNNER_TEMP/SwiftIDE.xcarchive"
-          else
-            xcodebuild -project "$PROJECT" -scheme "$SCHEME" -sdk iphoneos -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO archive -archivePath "$RUNNER_TEMP/SwiftIDE.xcarchive"
-          fi
-      - uses: actions/upload-artifact@v4
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
         with:
-          name: SwiftIDE-xcarchive
-          path: ${{ runner.temp }}/SwiftIDE.xcarchive
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Build debug APK
+        uses: gradle/gradle-build-action@v3
+        with:
+          gradle-version: '8.11.1'
+          arguments: :app:assembleDebug --no-daemon
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: SwiftIDE-Android-APK
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
+
+  ios:
+    name: Build iOS Simulator App
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Select Xcode
+        run: |
+          sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
+          xcodebuild -version
+
+      - name: Build iOS Simulator app
+        run: |
+          xcodebuild \
+            -project ios/SwiftIDE.xcodeproj \
+            -scheme SwiftIDE \
+            -configuration Debug \
+            -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/SwiftIDE-iOS-Build" \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Package iOS Simulator app
+        run: |
+          APP_PATH="$RUNNER_TEMP/SwiftIDE-iOS-Build/Build/Products/Debug-iphonesimulator/SwiftIDE.app"
+          test -d "$APP_PATH"
+          ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" "$RUNNER_TEMP/SwiftIDE-iOS-Simulator-App.zip"
+
+      - name: Upload iOS Simulator app
+        uses: actions/upload-artifact@v4
+        with:
+          name: SwiftIDE-iOS-Simulator-App
+          path: ${{ runner.temp }}/SwiftIDE-iOS-Simulator-App.zip
+          if-no-files-found: error
+          retention-days: 14
