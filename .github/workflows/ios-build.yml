@@ -3,73 +3,56 @@ name: SwiftIDE Build
 
 on:
   push:
-    branches:
-      - main
-      - master
-
+    branches: [main, master]
   pull_request:
-    branches:
-      - main
-      - master
-
+    branches: [main, master]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-
-  # ==========================================
-  # ANDROID APK BUILD
-  # ==========================================
-
   android:
     name: Build Android APK
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout repository
+      - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup Java 17
+      - name: Setup Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Configure Android SDK
-        run: |
-          echo "ANDROID_HOME=$ANDROID_HOME" >> $GITHUB_ENV
-          echo "$ANDROID_HOME/platform-tools" >> $GITHUB_PATH
-
-          yes | sdkmanager --licenses || true
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
 
       - name: Install Android SDK packages
         run: |
-          sdkmanager --install \
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
             "platform-tools" \
             "platforms;android-35" \
             "build-tools;35.0.0"
 
       - name: Verify Android SDK
         run: |
-          sdkmanager --list_installed
           test -d "$ANDROID_HOME/platforms/android-35"
           test -d "$ANDROID_HOME/build-tools/35.0.0"
 
       - name: Setup Gradle
-        uses: gradle/gradle-build-action@v3
+        uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.11.1'
 
-      - name: Check project files
+      - name: Verify Android project
         run: |
           test -f settings.gradle.kts
-          test -f build.gradle.kts
           test -f app/build.gradle.kts
           test -f app/src/main/AndroidManifest.xml
 
-      - name: Build Debug APK
+      - name: Build APK
         run: |
           gradle :app:assembleDebug \
             --no-daemon \
@@ -77,10 +60,11 @@ jobs:
 
       - name: Verify APK
         run: |
-          find app/build/outputs/apk -name "*.apk"
-          test -n "$(find app/build/outputs/apk/debug -name '*.apk' -print -quit)"
+          APK=$(find app/build/outputs/apk/debug -name '*.apk' -print -quit)
+          test -n "$APK"
+          echo "APK created: $APK"
 
-      - name: Upload Android APK
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: SwiftIDE-Android-APK
@@ -88,39 +72,29 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  # ==========================================
-  # IOS SIMULATOR BUILD
-  # ==========================================
-
   ios:
-    name: Build iOS Simulator App
+    name: Build iOS Simulator
     runs-on: macos-latest
 
     steps:
-      - name: Checkout repository
+      - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Select Xcode
+      - name: Setup Xcode
         run: |
-          sudo xcode-select \
-            -s /Applications/Xcode.app/Contents/Developer
-
+          sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
           xcodebuild -version
-          xcrun --sdk iphonesimulator --show-sdk-version
 
-      - name: Verify iOS files
+      - name: Validate Xcode project
         run: |
           test -f ios/SwiftIDE.xcodeproj/project.pbxproj
           test -f ios/SwiftIDE/SwiftIDEApp.swift
           test -f ios/SwiftIDE/ContentView.swift
           test -f ios/SwiftIDE/Info.plist
 
-      - name: Validate Xcode project
-        run: |
           plutil -lint ios/SwiftIDE.xcodeproj/project.pbxproj
 
-          xcodebuild \
-            -list \
+          xcodebuild -list \
             -project ios/SwiftIDE.xcodeproj
 
       - name: Build iOS Simulator App
@@ -135,22 +109,17 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             build
 
-      - name: Verify iOS App
+      - name: Package iOS App
         run: |
           APP="$RUNNER_TEMP/SwiftIDE-Build/Build/Products/Debug-iphonesimulator/SwiftIDE.app"
 
           test -d "$APP"
-          echo "iOS Simulator app successfully built."
-
-      - name: Package iOS App
-        run: |
-          APP="$RUNNER_TEMP/SwiftIDE-Build/Build/Products/Debug-iphonesimulator/SwiftIDE.app"
 
           ditto -c -k --sequesterRsrc --keepParent \
             "$APP" \
             "$RUNNER_TEMP/SwiftIDE-iOS-Simulator.zip"
 
-      - name: Upload iOS Simulator Artifact
+      - name: Upload iOS Artifact
         uses: actions/upload-artifact@v4
         with:
           name: SwiftIDE-iOS-Simulator
