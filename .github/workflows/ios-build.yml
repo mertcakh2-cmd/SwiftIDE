@@ -1,0 +1,45 @@
+name: iOS Build (macOS)
+
+on:
+  workflow_dispatch:
+    inputs:
+      scheme:
+        description: Xcode scheme
+        required: true
+        default: SwiftIDEApp
+
+jobs:
+  archive:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Show Xcode version
+        run: xcodebuild -version
+      - name: Find Xcode project
+        id: project
+        shell: bash
+        run: |
+          WORKSPACE=$(find . -maxdepth 5 -name '*.xcworkspace' -print -quit)
+          PROJECT=$(find . -maxdepth 5 -name '*.xcodeproj' -print -quit)
+          if [ -z "$WORKSPACE" ] && [ -z "$PROJECT" ]; then
+            echo "::error::Add an .xcworkspace or .xcodeproj before running this workflow."
+            exit 1
+          fi
+          echo "workspace=$WORKSPACE" >> "$GITHUB_OUTPUT"
+          echo "project=$PROJECT" >> "$GITHUB_OUTPUT"
+      - name: Archive for generic iOS device (unsigned)
+        shell: bash
+        env:
+          SCHEME: ${{ inputs.scheme }}
+          WORKSPACE: ${{ steps.project.outputs.workspace }}
+          PROJECT: ${{ steps.project.outputs.project }}
+        run: |
+          if [ -n "$WORKSPACE" ]; then
+            xcodebuild -workspace "$WORKSPACE" -scheme "$SCHEME" -sdk iphoneos -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO archive -archivePath "$RUNNER_TEMP/SwiftIDE.xcarchive"
+          else
+            xcodebuild -project "$PROJECT" -scheme "$SCHEME" -sdk iphoneos -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO archive -archivePath "$RUNNER_TEMP/SwiftIDE.xcarchive"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SwiftIDE-xcarchive
+          path: ${{ runner.temp }}/SwiftIDE.xcarchive
