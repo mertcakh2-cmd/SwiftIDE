@@ -13,8 +13,11 @@ permissions:
 
 jobs:
   android:
-    name: Build Android APK
+    name: Android APK
     runs-on: ubuntu-latest
+
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
 
     steps:
       - name: Checkout
@@ -26,12 +29,31 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+      # Do not use android-actions/setup-android here.
+      # Its default package list can request the obsolete "tools" package.
+
+      - name: Locate Android SDK Manager
+        id: sdk
+        shell: bash
+        run: |
+          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" \
+            -type f -name sdkmanager -print -quit)
+
+          if [ -z "$SDKMANAGER" ]; then
+            echo "sdkmanager was not found."
+            exit 1
+          fi
+
+          echo "SDKMANAGER=$SDKMANAGER" >> "$GITHUB_ENV"
+          echo "Found: $SDKMANAGER"
+
+      - name: Accept Android licenses
+        run: |
+          yes | "$SDKMANAGER" --licenses || true
 
       - name: Install Android SDK packages
         run: |
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
+          "$SDKMANAGER" --install \
             "platform-tools" \
             "platforms;android-35" \
             "build-tools;35.0.0"
@@ -40,13 +62,14 @@ jobs:
         run: |
           test -d "$ANDROID_HOME/platforms/android-35"
           test -d "$ANDROID_HOME/build-tools/35.0.0"
+          echo "Android SDK is ready."
 
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/gradle-build-action@v3
         with:
           gradle-version: '8.11.1'
 
-      - name: Verify Android project
+      - name: Check Android project
         run: |
           test -f settings.gradle.kts
           test -f app/build.gradle.kts
@@ -60,9 +83,15 @@ jobs:
 
       - name: Verify APK
         run: |
-          APK=$(find app/build/outputs/apk/debug -name '*.apk' -print -quit)
-          test -n "$APK"
-          echo "APK created: $APK"
+          APK=$(find app/build/outputs/apk/debug \
+            -type f -name '*.apk' -print -quit)
+
+          if [ -z "$APK" ]; then
+            echo "APK was not generated."
+            exit 1
+          fi
+
+          echo "Generated: $APK"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
@@ -73,16 +102,17 @@ jobs:
           retention-days: 14
 
   ios:
-    name: Build iOS Simulator
+    name: iOS Simulator
     runs-on: macos-latest
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup Xcode
+      - name: Select Xcode
         run: |
-          sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
+          sudo xcode-select \
+            -s /Applications/Xcode.app/Contents/Developer
           xcodebuild -version
 
       - name: Validate Xcode project
@@ -94,10 +124,11 @@ jobs:
 
           plutil -lint ios/SwiftIDE.xcodeproj/project.pbxproj
 
-          xcodebuild -list \
+          xcodebuild \
+            -list \
             -project ios/SwiftIDE.xcodeproj
 
-      - name: Build iOS Simulator App
+      - name: Build iOS Simulator
         run: |
           xcodebuild \
             -project ios/SwiftIDE.xcodeproj \
@@ -109,7 +140,7 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             build
 
-      - name: Package iOS App
+      - name: Package iOS app
         run: |
           APP="$RUNNER_TEMP/SwiftIDE-Build/Build/Products/Debug-iphonesimulator/SwiftIDE.app"
 
@@ -117,12 +148,12 @@ jobs:
 
           ditto -c -k --sequesterRsrc --keepParent \
             "$APP" \
-            "$RUNNER_TEMP/SwiftIDE-iOS-Simulator.zip"
+            "$RUNNER_TEMP/SwiftIDE-iOS.zip"
 
-      - name: Upload iOS Artifact
+      - name: Upload iOS artifact
         uses: actions/upload-artifact@v4
         with:
           name: SwiftIDE-iOS-Simulator
-          path: ${{ runner.temp }}/SwiftIDE-iOS-Simulator.zip
+          path: ${{ runner.temp }}/SwiftIDE-iOS.zip
           if-no-files-found: error
           retention-days: 14
